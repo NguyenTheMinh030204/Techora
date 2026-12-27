@@ -215,4 +215,65 @@ public sealed class Phase2CatalogTests
         Assert.Single(skuSearch!.Data!.Items);
         Assert.Equal("iPhone 15 Pro Max", skuSearch.Data.Items[0].Name);
     }
+
+    [Fact]
+    public async Task GetRelatedProducts_FallsBackToParentCategory_And_PrioritizesSegment()
+    {
+        using var factory = new TechoraApiFactory();
+        var adminClient = await CreateAuthenticatedClientAsync(factory, "admin.rel@techora.vn", "0956666661", UserRole.ADMIN);
+        var publicClient = factory.CreateClient();
+
+        // Tạo cây danh mục: Cha (Điện thoại) -> 2 danh mục con (iPhone, Samsung) + danh mục khác (Laptop)
+        var phoneRoot = (await (await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/categories",
+            new CategoryPayloadRequest(null, "Điện thoại", "dien-thoai-rel", null, true, null)))
+            .Content.ReadFromJsonAsync<ApiResponse<CategoryItemDto>>(JsonOpts))!.Data!;
+        var iphoneCat = (await (await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/categories",
+            new CategoryPayloadRequest(phoneRoot.CategoryId, "iPhone", "iphone-rel", null, true, null)))
+            .Content.ReadFromJsonAsync<ApiResponse<CategoryItemDto>>(JsonOpts))!.Data!;
+        var samsungCat = (await (await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/categories",
+            new CategoryPayloadRequest(phoneRoot.CategoryId, "Samsung", "samsung-rel", null, true, null)))
+            .Content.ReadFromJsonAsync<ApiResponse<CategoryItemDto>>(JsonOpts))!.Data!;
+        var laptopRoot = (await (await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/categories",
+            new CategoryPayloadRequest(null, "Laptop", "laptop-rel", null, true, null)))
+            .Content.ReadFromJsonAsync<ApiResponse<CategoryItemDto>>(JsonOpts))!.Data!;
+
+        var brand = (await (await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/brands",
+            new BrandPayloadRequest("Apple", "apple-rel", null, null, null, true, [phoneRoot.CategoryId, laptopRoot.CategoryId])))
+            .Content.ReadFromJsonAsync<ApiResponse<BrandItemDto>>(JsonOpts))!.Data!;
+
+        async Task<ProductDto> CreateProd(long catId, string name, string sku, decimal price, string status = "ACTIVE")
+        {
+            var resp = await adminClient.PostAsJsonAsync("/nextgen/api/v1/admin/products", new CreateAdminProductRequest(
+                catId, brand.BrandId, name, null, null, status, null, null,
+                [new CreateProductVariantRequest(sku, "Đen", 8, 256, null, null, price, price, price, 10, 2, null)]));
+            Assert.Equal(HttpStatusCode.Created, resp.StatusCode);
+            return (await resp.Content.ReadFromJsonAsync<ApiResponse<ProductDto>>(JsonOpts))!.Data!;
+        }
+
+        // Sản phẩm gốc (~30 triệu) và 1 sản phẩm cùng danh mục con iPhone (~25 triệu -> thiếu 3 cho limit=4)
+        var target = await CreateProd(iphoneCat.CategoryId, "iPhone 16 Pro Max", "REL-IP16PM", 30_000_000m);
+        var sameSub = await CreateProd(iphoneCat.CategoryId, "iPhone 16", "REL-IP16", 25_000_000m);
+
+        // Sản phẩm ở danh mục con anh em (Samsung) cùng phân khúc và ngoài phân khúc + 1 bản INACTIVE
+        var siblingSameSegment = await CreateProd(samsungCat.CategoryId, "Galaxy S25 Ultra", "REL-S25U", 29_000_000m);
+        var siblingMidSegment = await CreateProd(samsungCat.CategoryId, "Galaxy S25", "REL-S25", 22_000_000m);
+        var siblingBudget = await CreateProd(samsungCat.CategoryId, "Galaxy A16", "REL-A16", 5_000_000m);
+        await CreateProd(samsungCat.CategoryId, "Galaxy Hidden", "REL-HIDDEN", 29_500_000m, status: "INACTIVE");
+
+        // Sản phẩm ở danh mục gốc khác (Laptop) không được lọt vào
+        await CreateProd(laptopRoot.CategoryId, "MacBook Air", "REL-MBA", 28_000_000m);
+
+        var relatedResp = await (await publicClient.GetAsync($"/nextgen/api/v1/products/{target.ProductId}/related?limit=4"))
+            .Content.ReadFromJsonAsync<ApiResponse<List<ProductDto>>>(JsonOpts);
+        var related = relatedResp!.Data!;
+
+        Assert.Equal(4, related.Count);
+        // Vị trí đầu phải là sản phẩm cùng danh mục con iPhone
+        Assert.Equal(sameSub.ProductId, related[0].ProductId);
+        // Các slot còn lại bù từ danh mục cha, ưu tiên cùng phân khúc giá (S25 Ultra, S25) trước A16
+        Assert.Contains(related.Skip(1), p => p.ProductId == siblingSameSegment.ProductId);
+        Assert.Contains(related.Skip(1), p => p.ProductId == siblingMidSegment.ProductId);
+        Assert.Contains(related.Skip(1), p => p.ProductId == siblingBudget.ProductId);
+        Assert.Equal(siblingBudget.ProductId, related[3].ProductId);
+    }
 }

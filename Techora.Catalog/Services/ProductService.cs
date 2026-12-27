@@ -28,6 +28,7 @@ public interface IProductService
 
 public sealed class ProductService : IProductService
 {
+    private const decimal RelatedPriceSegmentRatio = 0.35m;
     private readonly ICatalogDbContext _db;
     private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
     private readonly IAdminRealtimeNotifier? _adminRealtime;
@@ -223,17 +224,91 @@ public sealed class ProductService : IProductService
 
     public async Task<List<ProductDto>> GetRelatedAsync(long id, int limit, CancellationToken ct = default)
     {
-        var target = await _db.Products.AsNoTracking().FirstOrDefaultAsync(p => p.ProductId == id, ct);
+        var target = await _db.Products
+            .AsNoTracking()
+            .Where(p => p.ProductId == id)
+            .Select(p => new
+            {
+                p.ProductId,
+                p.CategoryId,
+                Variants = p.Variants.Select(v => new { v.IsActive, v.SalePrice })
+            })
+            .FirstOrDefaultAsync(ct);
         if (target is null) return [];
 
         var safeLimit = Math.Clamp(limit, 1, 20);
-        var related = await BaseProductQuery()
-            .Where(p => p.ProductId != id && p.Status == "ACTIVE" && p.CategoryId == target.CategoryId)
-            .OrderByDescending(p => p.SoldCount)
-            .Take(safeLimit)
-            .ToListAsync(ct);
+        var targetPrice = ResolveReferencePrice(target.Variants.Select(v => (v.IsActive, v.SalePrice)));
 
-        return related.Select(MapProduct).ToList();
+        var categories = await _db.Categories
+            .AsNoTracking()
+            .Select(c => new { c.CategoryId, c.ParentId })
+            .ToListAsync(ct);
+        var categoryNodes = categories.Select(c => (c.CategoryId, c.ParentId)).ToList();
+
+        var tiers = BuildCategoryFallbackTiers(categoryNodes, target.CategoryId);
+        var selectedIds = new List<long>(safeLimit);
+        var selectedSet = new HashSet<long> { id };
+
+        // Ưu tiên lấy đủ trong danh mục hiện tại trước; thiếu slot mới leo dần lên danh mục cha
+        foreach (var tierCategoryIds in tiers)
+        {
+            var needed = safeLimit - selectedIds.Count;
+            if (needed <= 0) break;
+
+            var candidates = await _db.Products
+                .AsNoTracking()
+                .Where(p => p.ProductId != id
+                    && !selectedSet.Contains(p.ProductId)
+                    && p.Status == "ACTIVE"
+                    && p.Category.IsVisible
+                    && p.Brand.IsVisible
+                    && tierCategoryIds.Contains(p.CategoryId))
+                .Select(p => new
+                {
+                    p.ProductId,
+                    p.SoldCount,
+                    Variants = p.Variants.Select(v => new { v.IsActive, v.SalePrice })
+                })
+                .ToListAsync(ct);
+
+            var pickedIds = candidates
+                .Select(c =>
+                {
+                    var candidatePrice = ResolveReferencePrice(c.Variants.Select(v => (v.IsActive, v.SalePrice)));
+                    var hasComparablePrice = targetPrice > 0m && candidatePrice > 0m;
+                    var priceDiff = hasComparablePrice ? Math.Abs(candidatePrice - targetPrice) : decimal.MaxValue;
+                    var inSameSegment = hasComparablePrice && priceDiff / targetPrice <= RelatedPriceSegmentRatio;
+                    return (c.ProductId, c.SoldCount, inSameSegment, priceDiff);
+                })
+                .OrderByDescending(x => x.inSameSegment)
+                .ThenByDescending(x => x.inSameSegment ? x.SoldCount : 0)
+                .ThenBy(x => x.priceDiff)
+                .ThenByDescending(x => x.SoldCount)
+                .ThenBy(x => x.ProductId)
+                .Take(needed)
+                .Select(x => x.ProductId);
+
+            foreach (var pickedId in pickedIds)
+            {
+                if (selectedSet.Add(pickedId))
+                {
+                    selectedIds.Add(pickedId);
+                }
+            }
+        }
+
+        if (selectedIds.Count == 0) return [];
+
+        var loaded = await BaseProductQuery()
+            .Where(p => selectedIds.Contains(p.ProductId))
+            .ToListAsync(ct);
+        var byId = loaded.ToDictionary(p => p.ProductId);
+
+        // Giữ nguyên thứ tự ưu tiên theo tầng danh mục và phân khúc giá đã chọn
+        return selectedIds
+            .Where(byId.ContainsKey)
+            .Select(pid => MapProduct(byId[pid]))
+            .ToList();
     }
 
     public async Task<ProductDto> CreateAsync(CreateAdminProductRequest request, CancellationToken ct = default)
@@ -546,6 +621,13 @@ public sealed class ProductService : IProductService
     private async Task<HashSet<long>> CollectCategoryBranchIdsAsync(long rootId, CancellationToken ct)
     {
         var all = await _db.Categories.AsNoTracking().Select(c => new { c.CategoryId, c.ParentId }).ToListAsync(ct);
+        return BuildCategoryBranchIds(all.Select(c => (c.CategoryId, c.ParentId)).ToList(), rootId);
+    }
+
+    private static HashSet<long> BuildCategoryBranchIds(
+        IReadOnlyCollection<(long CategoryId, long? ParentId)> categories,
+        long rootId)
+    {
         var result = new HashSet<long> { rootId };
         var queue = new Queue<long>();
         queue.Enqueue(rootId);
@@ -553,12 +635,52 @@ public sealed class ProductService : IProductService
         while (queue.Count > 0)
         {
             var current = queue.Dequeue();
-            foreach (var child in all.Where(c => c.ParentId == current))
+            foreach (var child in categories.Where(c => c.ParentId == current))
             {
                 if (result.Add(child.CategoryId)) queue.Enqueue(child.CategoryId);
             }
         }
         return result;
+    }
+
+    private static List<HashSet<long>> BuildCategoryFallbackTiers(
+        IReadOnlyCollection<(long CategoryId, long? ParentId)> categories,
+        long startCategoryId)
+    {
+        var parentLookup = categories.ToDictionary(c => c.CategoryId, c => c.ParentId);
+        var tiers = new List<HashSet<long>>();
+        var visitedCategories = new HashSet<long>();
+        var visitedAncestors = new HashSet<long> { startCategoryId };
+
+        var directBranch = BuildCategoryBranchIds(categories, startCategoryId);
+        tiers.Add(directBranch);
+        visitedCategories.UnionWith(directBranch);
+
+        var cursor = startCategoryId;
+        while (parentLookup.TryGetValue(cursor, out var parentId) && parentId.HasValue)
+        {
+            if (!visitedAncestors.Add(parentId.Value)) break;
+
+            var parentBranch = BuildCategoryBranchIds(categories, parentId.Value);
+            parentBranch.ExceptWith(visitedCategories);
+            if (parentBranch.Count > 0)
+            {
+                tiers.Add(parentBranch);
+                visitedCategories.UnionWith(parentBranch);
+            }
+
+            cursor = parentId.Value;
+        }
+
+        return tiers;
+    }
+
+    private static decimal ResolveReferencePrice(IEnumerable<(bool IsActive, decimal SalePrice)> variants)
+    {
+        var list = variants.ToList();
+        var activePrices = list.Where(v => v.IsActive).Select(v => v.SalePrice).ToList();
+        if (activePrices.Count > 0) return activePrices.Min();
+        return list.Count > 0 ? list.Min(v => v.SalePrice) : 0m;
     }
 
     private static ProductDto MapProduct(ProductEntity p)

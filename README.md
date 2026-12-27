@@ -1,4 +1,4 @@
-# TECHORA Backend (.NET 10 Modular Monolith)
+# Techora (.NET 10 Modular Monolith)
 
 Backend API cho nền tảng thương mại điện tử bán lẻ thiết bị công nghệ chính hãng **TECHORA** (Điện thoại, Laptop, Máy tính bảng, Đồng hồ thông minh, Màn hình/PC và Phụ kiện). Dự án được xây dựng theo kiến trúc **Modular Monolith** trên **.NET 10 / ASP.NET Core**, tối ưu tính nhất quán dữ liệu, bảo mật JWT/RBAC, xử lý tồn kho đồng thời và thông báo thời gian thực.
 

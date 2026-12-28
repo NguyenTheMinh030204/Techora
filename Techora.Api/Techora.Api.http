@@ -1,6 +1,0 @@
-@Techora.Api_HostAddress = http://localhost:5053
-
-GET {{Techora.Api_HostAddress}}/weatherforecast/
-Accept: application/json
-
-###

@@ -54,7 +54,7 @@ foreach (var key in new[]
     };
 }
 
-// Khi chạy local bằng `dotnet run`, tự nạp thông tin kết nối MinIO từ file .env của Docker Compose nếu có.
+// Khi chạy local bằng `dotnet run`, tự nạp thông tin kết nối từ file .env của Docker Compose nếu có.
 if (builder.Environment.IsDevelopment())
 {
     var envCandidates = new[]
@@ -66,6 +66,10 @@ if (builder.Environment.IsDevelopment())
     var envPath = envCandidates.FirstOrDefault(File.Exists);
     if (envPath is not null)
     {
+        string? envDbName = null;
+        string? envDbPassword = null;
+        string? envRedisPassword = null;
+
         foreach (var line in File.ReadAllLines(envPath))
         {
             var trimmed = line.Trim();
@@ -74,10 +78,36 @@ if (builder.Environment.IsDevelopment())
             if (sep <= 0) continue;
             var k = trimmed[..sep].Trim();
             var v = trimmed[(sep + 1)..].Trim().Trim('"');
-            if (k == "MINIO_ACCESS_KEY" && !string.IsNullOrEmpty(v)) builder.Configuration["Minio:AccessKey"] = v;
-            else if (k == "MINIO_SECRET_KEY" && !string.IsNullOrEmpty(v)) builder.Configuration["Minio:SecretKey"] = v;
-            else if (k == "MAIL_USERNAME" && !string.IsNullOrEmpty(v)) builder.Configuration["Mail:Username"] = v;
-            else if (k == "MAIL_PASSWORD" && !string.IsNullOrEmpty(v)) builder.Configuration["Mail:Password"] = v;
+            if (string.IsNullOrEmpty(v)) continue;
+
+            if (k == "TECHORA_DB_NAME") envDbName = v;
+            else if (k == "DB_PASSWORD") envDbPassword = v;
+            else if (k == "REDIS_PASSWORD") envRedisPassword = v;
+            else if (k == "JWT_SECRET_KEY" && v.Length >= 32) builder.Configuration["Jwt:SecretKey"] = v;
+            else if (k == "AUTH_GOOGLE_CLIENT_ID") builder.Configuration["Auth:GoogleClientId"] = v;
+            else if (k == "MINIO_ACCESS_KEY") builder.Configuration["Minio:AccessKey"] = v;
+            else if (k == "MINIO_SECRET_KEY") builder.Configuration["Minio:SecretKey"] = v;
+            else if (k == "MAIL_USERNAME") builder.Configuration["Mail:Username"] = v;
+            else if (k == "MAIL_PASSWORD") builder.Configuration["Mail:Password"] = v;
+        }
+
+        if (envDbName is not null || envDbPassword is not null)
+        {
+            var existingConn = builder.Configuration.GetConnectionString("DefaultConnection")
+                ?? "Server=127.0.0.1;Port=3308;Database=Techora;User=root;";
+            var csb = new MySql.Data.MySqlClient.MySqlConnectionStringBuilder(existingConn);
+            if (envDbName is not null) csb.Database = envDbName;
+            if (envDbPassword is not null) csb.Password = envDbPassword;
+            builder.Configuration["ConnectionStrings:DefaultConnection"] = csb.ConnectionString;
+        }
+
+        if (envRedisPassword is not null)
+        {
+            var existingRedis = builder.Configuration["Redis:ConnectionString"]
+                ?? "127.0.0.1:6381,abortConnect=false";
+            var redisCfg = ConfigurationOptions.Parse(existingRedis);
+            redisCfg.Password = envRedisPassword;
+            builder.Configuration["Redis:ConnectionString"] = redisCfg.ToString();
         }
     }
 }
@@ -405,6 +435,18 @@ app.MapHub<ChatHub>("/hubs/chat");
 app.MapHub<StorefrontHub>("/hubs/storefront");
 
 await DatabaseInitializer.InitializeAsync(app.Services, app.Environment);
+
+if (args.Any(a => string.Equals(a, "--seed-demo", StringComparison.OrdinalIgnoreCase)))
+{
+    var forceSeed = args.Any(a => string.Equals(a, "--force", StringComparison.OrdinalIgnoreCase));
+    await DemoDataSeeder.SeedAsync(app.Services, app.Environment, forceSeed);
+    return;
+}
+
+if (app.Environment.IsDevelopment())
+{
+    await DemoDataSeeder.EnsureMinioBucketsAsync(app.Services);
+}
 
 app.Run();
 

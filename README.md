@@ -14,7 +14,7 @@ Backend API cho nền tảng thương mại điện tử bán lẻ thiết bị 
 - [Cơ chế Bảo mật & Độ tin cậy](#cơ-chế-bảo-mật--độ-tin-cậy)
 - [Nhóm API & Realtime Hubs](#nhóm-api--realtime-hubs)
 - [Hướng dẫn Cài đặt & Khởi chạy](#hướng-dẫn-cài-đặt--khởi-chạy)
-- [Seed dữ liệu mẫu & Tài khoản mặc định](#seed-dữ-liệu-mẫu--tài-khoản-mặc-định)
+- [Tài khoản mặc định (Development)](#tài-khoản-mặc-định-development)
 - [Kiểm thử & CI](#kiểm-thử--ci)
 
 ---
@@ -70,11 +70,14 @@ flowchart TB
 
 ```text
 TECHORA/
+├── global.json                      # Khóa phiên bản .NET 10 SDK (rollForward: latestFeature)
+├── .env.example                     # Biến môi trường mẫu cho Docker Compose & Development
 ├── Techora.slnx                     # Solution .NET 10
 ├── Techora.Api/                     # Host API, Program.cs, Middlewares, Filters, DbContext & Seeder
 │   ├── Data/
 │   │   ├── TechoraDbContext.cs      # DbContext hợp nhất 5 module
-│   │   └── DatabaseInitializer.cs   # Khởi tạo schema bổ sung & seed tài khoản dev
+│   │   ├── DatabaseInitializer.cs   # Khởi tạo schema bổ sung & seed tài khoản dev
+│   │   └── DemoDataSeeder.cs        # Nạp 50 sản phẩm, specs, ảnh MinIO & bucket policy (--seed-demo)
 │   ├── Infrastructure/              # MinioStorageService, OtpSenderService
 │   └── Modules/                     # 40 Controllers chia theo Client/ và Admin/
 ├── Techora.Identity/                # Đăng ký, đăng nhập, OTP, Google OAuth, JWT, địa chỉ, phân quyền
@@ -84,6 +87,8 @@ TECHORA/
 ├── Techora.Portal/                  # Thống kê doanh thu, Live Chat hub, ticket, FAQ, thông báo, audit logs
 ├── Techora.Shared/                  # Contracts (ApiResponse), AppException, SecurityConstants, Options
 ├── tests/Techora.Tests/             # Integration tests (Phase 1 -> Phase 9, QR flow) & Unit tests
+├── scripts/                         # seed-dev.ps1 / seed-dev.sh khởi tạo nhanh dữ liệu demo
+├── seed-media/                      # 115 ảnh thương hiệu & sản phẩm dùng để seed MinIO
 ├── docker-compose.yml               # MySQL, Redis, MinIO, Kafka, DBX (+ profile full cho API)
 ├── docker-compose.dotnet.yml        # Compose chạy Production API cùng hạ tầng
 ├── Dockerfile                       # Multi-stage build .NET 10 SDK -> ASP.NET 10 Runtime
@@ -131,31 +136,38 @@ Mọi controller đều mở đồng thời route `/api/v1/...` và alias tươn
 ## Hướng dẫn Cài đặt & Khởi chạy
 
 ### Yêu cầu
-- [.NET 10 SDK](https://dotnet.microsoft.com/download)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) (được kiểm tra qua `global.json`)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/)
 
-### Bước 1: Khởi chạy hạ tầng bằng Docker Compose
+### Bước 1: Tạo file `.env` (tùy chọn) & Khởi chạy hạ tầng
 
 ```powershell
+# Tùy chọn: copy .env.example nếu muốn tùy chỉnh mật khẩu / cấu hình Docker
+Copy-Item .env.example .env
+
 docker compose up -d techora-mysql techora-redis techora-minio techora-minio-init
 ```
 
-*(Tùy chọn: thêm `techora-kafka` hoặc chạy cả API qua container bằng `docker compose --profile full up -d`).*
+*(Nếu không tạo `.env`, cả `docker-compose.yml` và `appsettings.Development.json` đều dùng chung bộ thông số dev mặc định `techora123` / `techoraadmin123` nên kết nối khớp nhau ngay lập tức. Thêm `techora-kafka` hoặc dùng `--profile full` nếu muốn chạy cả API trong container).*
 
 Các cổng dịch vụ mặc định:
 - **MySQL 8.0**: `127.0.0.1:3308` (Database: `Techora`)
 - **Redis 7**: `127.0.0.1:6381`
 - **MinIO API / Console**: `http://127.0.0.1:9010` / `http://127.0.0.1:9011`
 
-### Bước 2: Cấu hình kết nối
+### Bước 2: Seed dữ liệu mẫu & ảnh MinIO (khuyên dùng cho máy mới)
 
-Kiểm tra cấu hình tại `Techora.Api/appsettings.Development.json` (hoặc file `.env` ở thư mục gốc `TECHORA/` — `Program.cs` tự nạp `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `MAIL_USERNAME`, `MAIL_PASSWORD` khi chạy `Development`):
+Chạy 1 lệnh để tạo schema, nạp 3 tài khoản mặc định, import đủ 50 sản phẩm/thông số/FAQ/voucher/flash sale và tự động upload toàn bộ 115 ảnh từ `seed-media/` lên MinIO (kèm cấp quyền `public-read` cho các bucket):
 
-- `ConnectionStrings:DefaultConnection` — Chuỗi kết nối MySQL (`Port=3308;Database=Techora`)
-- `Redis:ConnectionString` — Chuỗi kết nối Redis (`127.0.0.1:6381`)
-- `Jwt:SecretKey` — Khóa ký JWT tối thiểu 32 ký tự (bắt buộc thay đổi ở môi trường Production)
-- `Minio:*` — Endpoint (`http://127.0.0.1:9010`) và thông tin xác thực MinIO
-- `Auth:GoogleClientId`, `Mail:*`, `Sms:*` — Tùy chọn cho Google OAuth & gửi OTP
+```powershell
+# Windows (PowerShell)
+./scripts/seed-dev.ps1
+
+# Hoặc chạy trực tiếp trên mọi hệ điều hành (Windows / macOS / Linux)
+dotnet run --project Techora.Api --launch-profile http -- --seed-demo
+```
+
+*(Thêm `--force` nếu muốn ghi đè lại ảnh/dữ liệu mẫu khi DB đã có sản phẩm).*
 
 ### Bước 3: Chạy Backend API
 
@@ -163,14 +175,15 @@ Kiểm tra cấu hình tại `Techora.Api/appsettings.Development.json` (hoặc 
 dotnet run --project Techora.Api --launch-profile http
 ```
 
+- Khi chạy `Development`, `Program.cs` tự nạp các biến từ `.env` (`DB_PASSWORD`, `REDIS_PASSWORD`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `JWT_SECRET_KEY`, `MAIL_*`, `AUTH_GOOGLE_CLIENT_ID`).
 - API chạy tại: `http://localhost:5080`
 - Tài liệu API tương tác (Scalar): `http://localhost:5080/scalar/v1`
 
 ---
 
-## Seed dữ liệu mẫu & Tài khoản mặc định
+## Tài khoản mặc định (Development)
 
-1. **Tài khoản tự động (`DatabaseInitializer.cs`)**: Khi chạy ở `Development` và bảng `users` đang trống, hệ thống tự động tạo 3 tài khoản:
+Được khởi tạo tự động bởi `DatabaseInitializer.cs` khi chạy môi trường `Development` trên database trống:
 
 | Vai trò | Email | Số điện thoại | Mật khẩu |
 | :--- | :--- | :--- | :--- |
@@ -179,14 +192,6 @@ dotnet run --project Techora.Api --launch-profile http
 | `CUSTOMER` | `customer@techora.vn` | `0900000003` | `Techora@123` |
 
 > Mặc định `Auth:LoginOtpRequired` là `false` trong `appsettings.json` để đăng nhập trực tiếp trong môi trường phát triển.
-
-2. **Seed 50 sản phẩm & danh mục mẫu**: Import các file SQL trong thư mục gốc theo thứ tự:
-   1. `seed_categories_brands.sql`
-   2. `seed_brand_logos.sql`
-   3. `seed_products_50.sql`
-   4. `seed_product_specs_50.sql`
-   5. `seed_product_images_phones.sql`, `seed_product_images_laptops.sql`, `seed_product_images_tablets.sql`, `seed_product_images_watches.sql`, `seed_product_images_monitors_pc.sql`, `seed_product_images_audio_accessories.sql`
-   6. `seed_faq_voucher_flashsale.sql`
 
 ---
 

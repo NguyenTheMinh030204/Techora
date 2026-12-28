@@ -87,12 +87,10 @@ TECHORA/
 ├── Techora.Portal/                  # Thống kê doanh thu, Live Chat hub, ticket, FAQ, thông báo, audit logs
 ├── Techora.Shared/                  # Contracts (ApiResponse), AppException, SecurityConstants, Options
 ├── tests/Techora.Tests/             # Integration tests (Phase 1 -> Phase 9, QR flow) & Unit tests
-├── scripts/                         # seed-dev.ps1 / seed-dev.sh khởi tạo nhanh dữ liệu demo
-├── seed-media/                      # 115 ảnh thương hiệu & sản phẩm dùng để seed MinIO
+├── scripts/                         # seed-dev.ps1 / seed-dev.sh tải & nạp dữ liệu mẫu từ GitHub Releases
 ├── docker-compose.yml               # MySQL, Redis, MinIO, Kafka, DBX (+ profile full cho API)
 ├── docker-compose.dotnet.yml        # Compose chạy Production API cùng hạ tầng
-├── Dockerfile                       # Multi-stage build .NET 10 SDK -> ASP.NET 10 Runtime
-└── seed_*.sql                       # Bộ SQL seed danh mục, thương hiệu, 50 sản phẩm, specs, ảnh, FAQ, voucher
+└── Dockerfile                       # Multi-stage build .NET 10 SDK -> ASP.NET 10 Runtime
 ```
 
 ---
@@ -155,9 +153,11 @@ Các cổng dịch vụ mặc định:
 - **Redis 7**: `127.0.0.1:6381`
 - **MinIO API / Console**: `http://127.0.0.1:9010` / `http://127.0.0.1:9011`
 
-### Bước 2: Seed dữ liệu mẫu & ảnh MinIO (khuyên dùng cho máy mới)
+### Bước 2: Seed dữ liệu mẫu & ảnh MinIO (tùy chọn cho máy mới)
 
-Chạy 1 lệnh để tạo schema, nạp 3 tài khoản mặc định, import đủ 50 sản phẩm/thông số/FAQ/voucher/flash sale và tự động upload toàn bộ 115 ảnh từ `seed-media/` lên MinIO (kèm cấp quyền `public-read` cho các bucket):
+Dữ liệu mẫu (11 file SQL + 115 ảnh `seed-media`) được tách riêng trên [GitHub Releases (`seed-data-v1`)](https://github.com/NguyenTheMinh030204/Techora/releases/tag/seed-data-v1) để giữ repository mã nguồn gọn nhẹ.
+
+Khi cần nạp đủ 50 sản phẩm, thông số, FAQ, voucher, flash sale và ảnh MinIO (kèm tự động cấp quyền `public-read` cho các bucket), chỉ cần chạy 1 lệnh:
 
 ```powershell
 # Windows (PowerShell)
@@ -167,7 +167,7 @@ Chạy 1 lệnh để tạo schema, nạp 3 tài khoản mặc định, import �
 dotnet run --project Techora.Api --launch-profile http -- --seed-demo
 ```
 
-*(Thêm `--force` nếu muốn ghi đè lại ảnh/dữ liệu mẫu khi DB đã có sản phẩm).*
+Script sẽ tự động tải `seed-data.zip` từ GitHub Releases về thư mục `seed-data/` (đã nằm trong `.gitignore`), import vào MySQL và upload ảnh lên MinIO. *(Thêm `--force` nếu muốn tải lại và ghi đè dữ liệu mẫu; hoặc đặt biến `SEED_BUNDLE_URL` nếu dùng mirror riêng).*
 
 ### Bước 3: Chạy Backend API
 

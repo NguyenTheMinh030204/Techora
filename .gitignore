@@ -24,3 +24,7 @@ jmeter/*.log
 
 ### Graphify ###
 graphify-out/
+
+### Local Seed Data (tải từ GitHub Releases) ###
+seed-data/
+seed-media/

@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
@@ -14,9 +15,13 @@ namespace Techora.Api.Data;
 
 /// <summary>
 /// Nạp dữ liệu mẫu 50 sản phẩm, danh mục, thương hiệu, FAQ, voucher, flash sale và ảnh MinIO cho môi trường phát triển.
+/// Nếu chưa có dữ liệu cục bộ trong thư mục seed-data/, tự động tải gói seed-data.zip từ GitHub Releases.
 /// </summary>
 public static partial class DemoDataSeeder
 {
+    private const string DefaultSeedBundleUrl =
+        "https://github.com/NguyenTheMinh030204/Techora/releases/download/seed-data-v1/seed-data.zip";
+
     private static readonly string[] SeedSqlFiles =
     [
         "seed_categories_brands.sql",
@@ -100,11 +105,8 @@ public static partial class DemoDataSeeder
         var db = scope.ServiceProvider.GetRequiredService<TechoraDbContext>();
         var minioOptions = scope.ServiceProvider.GetRequiredService<IOptions<MinioOptions>>().Value;
 
-        var projectRoot = ResolveProjectRoot(environment.ContentRootPath);
-        if (projectRoot is null)
-        {
-            throw new DirectoryNotFoundException("Không tìm thấy thư mục chứa các file seed_*.sql.");
-        }
+        var repoRoot = ResolveRepoRoot(environment.ContentRootPath);
+        var seedDir = await EnsureSeedBundleAsync(repoRoot, force, logger, ct);
 
         await EnsureMinioBucketsAsync(services, ct);
 
@@ -127,7 +129,7 @@ public static partial class DemoDataSeeder
 
             foreach (var fileName in SeedSqlFiles)
             {
-                var sqlPath = Path.Combine(projectRoot, fileName);
+                var sqlPath = Path.Combine(seedDir, fileName);
                 if (!File.Exists(sqlPath))
                 {
                     logger.LogWarning("Bỏ qua file seed không tồn tại: {SqlPath}", sqlPath);
@@ -146,17 +148,92 @@ public static partial class DemoDataSeeder
             }
         }
 
-        await UploadSeedMediaAsync(minioOptions, projectRoot, force, logger, ct);
+        await UploadSeedMediaAsync(minioOptions, repoRoot, seedDir, force, logger, ct);
     }
 
-    private static async Task UploadSeedMediaAsync(
-        MinioOptions minioOptions,
-        string projectRoot,
+    private static async Task<string> EnsureSeedBundleAsync(
+        string repoRoot,
         bool force,
         ILogger logger,
         CancellationToken ct)
     {
-        var mediaRoot = ResolveSeedMediaRoot(projectRoot);
+        var cacheDir = Path.Combine(repoRoot, "seed-data");
+        var localCandidates = new[] { cacheDir, repoRoot };
+        if (!force)
+        {
+            var existing = localCandidates.FirstOrDefault(dir =>
+                File.Exists(Path.Combine(dir, "seed_categories_brands.sql"))
+                && Directory.Exists(ResolveSeedMediaRoot(repoRoot, dir) ?? string.Empty));
+            if (existing is not null)
+            {
+                return existing;
+            }
+        }
+
+        var bundleUrl = Environment.GetEnvironmentVariable("SEED_BUNDLE_URL");
+        if (string.IsNullOrWhiteSpace(bundleUrl))
+        {
+            bundleUrl = DefaultSeedBundleUrl;
+        }
+
+        Directory.CreateDirectory(cacheDir);
+        var zipPath = Path.Combine(cacheDir, "seed-data.zip");
+
+        logger.LogInformation("Đang tải gói dữ liệu mẫu từ {Url}...", bundleUrl);
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        await using (var responseStream = await http.GetStreamAsync(bundleUrl, ct))
+        await using (var fileStream = File.Create(zipPath))
+        {
+            await responseStream.CopyToAsync(fileStream, ct);
+        }
+
+        ExtractZipSafely(zipPath, cacheDir);
+        File.Delete(zipPath);
+        logger.LogInformation("Đã giải nén gói dữ liệu mẫu vào {CacheDir}.", cacheDir);
+        return cacheDir;
+    }
+
+    private static void ExtractZipSafely(string zipPath, string destinationDir)
+    {
+        var fullDest = Path.GetFullPath(destinationDir);
+        if (!fullDest.EndsWith(Path.DirectorySeparatorChar))
+        {
+            fullDest += Path.DirectorySeparatorChar;
+        }
+
+        using var archive = ZipFile.OpenRead(zipPath);
+        foreach (var entry in archive.Entries)
+        {
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                continue;
+            }
+
+            var targetPath = Path.GetFullPath(Path.Combine(fullDest, entry.FullName));
+            if (!targetPath.StartsWith(fullDest, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"Đường dẫn trong file nén không hợp lệ: {entry.FullName}");
+            }
+
+            var parentDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            entry.ExtractToFile(targetPath, overwrite: true);
+        }
+    }
+
+    private static async Task UploadSeedMediaAsync(
+        MinioOptions minioOptions,
+        string repoRoot,
+        string seedDir,
+        bool force,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var mediaRoot = ResolveSeedMediaRoot(repoRoot, seedDir);
         if (mediaRoot is null)
         {
             logger.LogWarning("Không tìm thấy thư mục seed-media; bỏ qua bước upload ảnh lên MinIO.");
@@ -190,7 +267,7 @@ public static partial class DemoDataSeeder
                 .ToDictionary(g => g.Key!, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
             var objectKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var sqlFile in Directory.EnumerateFiles(projectRoot, "seed_product_images_*.sql"))
+            foreach (var sqlFile in Directory.EnumerateFiles(seedDir, "seed_product_images_*.sql"))
             {
                 var content = await File.ReadAllTextAsync(sqlFile, ct);
                 foreach (Match match in ProductObjectKeyRegex().Matches(content))
@@ -283,7 +360,7 @@ public static partial class DemoDataSeeder
         }
     });
 
-    private static string? ResolveProjectRoot(string contentRoot)
+    private static string ResolveRepoRoot(string contentRoot)
     {
         var candidates = new[]
         {
@@ -291,15 +368,17 @@ public static partial class DemoDataSeeder
             Path.GetFullPath(Path.Combine(contentRoot, "..")),
             Directory.GetCurrentDirectory()
         };
-        return candidates.FirstOrDefault(dir => File.Exists(Path.Combine(dir, "seed_categories_brands.sql")));
+        return candidates.FirstOrDefault(dir => File.Exists(Path.Combine(dir, "Techora.slnx")))
+            ?? Directory.GetCurrentDirectory();
     }
 
-    private static string? ResolveSeedMediaRoot(string projectRoot)
+    private static string? ResolveSeedMediaRoot(string repoRoot, string seedDir)
     {
         var candidates = new[]
         {
-            Path.Combine(projectRoot, "seed-media"),
-            Path.GetFullPath(Path.Combine(projectRoot, "..", "seed-media"))
+            Path.Combine(seedDir, "seed-media"),
+            Path.Combine(repoRoot, "seed-media"),
+            Path.GetFullPath(Path.Combine(repoRoot, "..", "seed-media"))
         };
         return candidates.FirstOrDefault(Directory.Exists);
     }

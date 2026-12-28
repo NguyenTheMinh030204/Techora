@@ -593,6 +593,7 @@ public sealed class OrdersService : IOrdersService
             .AsNoTracking()
             .AsSplitQuery()
             .Include(o => o.Items)
+                .ThenInclude(i => i.Variant)
             .Include(o => o.Shipments)
             .AsQueryable();
 
@@ -646,6 +647,19 @@ public sealed class OrdersService : IOrdersService
         var content = rows.Select(o =>
         {
             var ship = o.Shipments.OrderByDescending(s => s.ShipmentId).FirstOrDefault();
+            var items = o.Items.Select(i => new OrderItemResponseDto(
+                i.OrderItemId,
+                i.VariantId,
+                i.Variant?.ProductId ?? 0,
+                i.ProductNameSnapshot,
+                i.SkuSnapshot,
+                i.ColorSnapshot,
+                i.RomSnapshot,
+                i.ImageUrl,
+                i.Price,
+                i.Quantity,
+                i.TotalPrice)).ToList();
+
             return new AdminOrderItemResponseDto(
                 o.OrderId,
                 o.OrderCode,
@@ -658,7 +672,14 @@ public sealed class OrdersService : IOrdersService
                 o.Items.Sum(i => i.Quantity),
                 ship?.CarrierName,
                 ship?.TrackingNumber,
-                OrderStateMachine.FormatIsoUtc(o.CreatedAt));
+                OrderStateMachine.FormatIsoUtc(o.CreatedAt),
+                o.RecipientName,
+                o.RecipientPhone,
+                o.ShippingAddress,
+                o.TotalAmount,
+                o.DiscountAmount,
+                o.ShippingFee,
+                items);
         }).ToList();
 
         var totalPages = (int)Math.Ceiling(total / (double)safeSize);

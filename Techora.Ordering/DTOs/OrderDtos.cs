@@ -187,7 +187,14 @@ public sealed record AdminOrderItemResponseDto(
     int ItemsCount,
     string? Carrier,
     string? TrackingCode,
-    string CreatedAt);
+    string CreatedAt,
+    string? RecipientName = null,
+    string? RecipientPhone = null,
+    string? ShippingAddress = null,
+    decimal? Subtotal = null,
+    decimal? VoucherDiscount = null,
+    decimal? ShippingFee = null,
+    List<OrderItemResponseDto>? Items = null);
 
 public sealed class AdminOrderListResponseDto : PageResponse<AdminOrderItemResponseDto>
 {

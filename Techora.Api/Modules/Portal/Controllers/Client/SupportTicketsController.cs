@@ -34,9 +34,27 @@ public sealed class SupportTicketsController : ControllerBase
             ApiResponse<SupportTicketResponseDto>.Created(
                 "Gửi phiếu hỗ trợ thành công", await _service.CreateTicketAsync(GetUserId(), request, ct)));
 
+    [HttpGet("{id:long}/messages")]
+    public async Task<ActionResult<ApiResponse<List<SupportTicketMessageResponseDto>>>> GetMessages(
+        long id, CancellationToken ct) =>
+        Ok(ApiResponse<List<SupportTicketMessageResponseDto>>.Ok(
+            await _service.GetMessagesAsync(GetUserId(), GetRole(), id, ct)));
+
+    [HttpPost("{id:long}/messages")]
+    public async Task<ActionResult<ApiResponse<SupportTicketMessageResponseDto>>> AddMessage(
+        long id, [FromBody] SupportTicketMessageCreateRequest request, CancellationToken ct) =>
+        StatusCode(
+            StatusCodes.Status201Created,
+            ApiResponse<SupportTicketMessageResponseDto>.Created(
+                "Gửi phản hồi thành công",
+                await _service.AddMessageAsync(GetUserId(), GetRole(), id, request, ct)));
+
     private long GetUserId()
     {
         var raw = User.FindFirst(SecurityConstants.ClaimUserId)?.Value;
         return long.TryParse(raw, out var id) ? id : throw AppException.Unauthorized("Phiên đăng nhập không hợp lệ.");
     }
+
+    private string GetRole() =>
+        User.FindFirst(System.Security.Claims.ClaimTypes.Role)?.Value ?? SecurityConstants.RoleCustomer;
 }

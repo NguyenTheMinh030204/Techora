@@ -22,6 +22,27 @@ public sealed class FaqConfiguration : IEntityTypeConfiguration<FaqEntity>
     }
 }
 
+public sealed class BannerConfiguration : IEntityTypeConfiguration<BannerEntity>
+{
+    public void Configure(EntityTypeBuilder<BannerEntity> e)
+    {
+        e.ToTable("banners");
+        e.HasKey(x => x.BannerId);
+        e.Property(x => x.BannerId).HasColumnName("banner_id").ValueGeneratedOnAdd();
+        e.Property(x => x.Title).HasColumnName("title").HasMaxLength(200).IsRequired();
+        e.Property(x => x.Subtitle).HasColumnName("subtitle").HasMaxLength(400).IsRequired();
+        e.Property(x => x.ImageUrl).HasColumnName("image_url").HasMaxLength(1000).IsRequired();
+        e.Property(x => x.TargetUrl).HasColumnName("target_url").HasMaxLength(500).IsRequired();
+        e.Property(x => x.CtaText).HasColumnName("cta_text").HasMaxLength(100).IsRequired();
+        e.Property(x => x.Type).HasColumnName("type").HasMaxLength(50).HasDefaultValue("PROMOTION").IsRequired();
+        e.Property(x => x.SortOrder).HasColumnName("sort_order").HasDefaultValue(0);
+        e.Property(x => x.IsVisible).HasColumnName("is_visible").HasDefaultValue(true);
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+        e.HasIndex(x => new { x.IsVisible, x.SortOrder }).HasDatabaseName("idx_banners_visible_sort");
+    }
+}
+
 public sealed class NotificationConfiguration : IEntityTypeConfiguration<NotificationEntity>
 {
     public void Configure(EntityTypeBuilder<NotificationEntity> e)
@@ -61,6 +82,24 @@ public sealed class SupportTicketConfiguration : IEntityTypeConfiguration<Suppor
         e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
         e.HasOne(x => x.HandledBy).WithMany().HasForeignKey(x => x.HandledByUserId).OnDelete(DeleteBehavior.SetNull);
         e.HasIndex(x => new { x.UserId, x.CreatedAt }).HasDatabaseName("idx_tickets_user_created");
+    }
+}
+
+public sealed class SupportTicketMessageConfiguration : IEntityTypeConfiguration<SupportTicketMessageEntity>
+{
+    public void Configure(EntityTypeBuilder<SupportTicketMessageEntity> e)
+    {
+        e.ToTable("support_ticket_messages");
+        e.HasKey(x => x.MessageId);
+        e.Property(x => x.MessageId).HasColumnName("message_id").ValueGeneratedOnAdd();
+        e.Property(x => x.TicketId).HasColumnName("ticket_id");
+        e.Property(x => x.SenderId).HasColumnName("sender_id");
+        e.Property(x => x.SenderRole).HasColumnName("sender_role").HasMaxLength(32).IsRequired();
+        e.Property(x => x.Content).HasColumnName("content").IsRequired();
+        e.Property(x => x.CreatedAt).HasColumnName("created_at");
+        e.HasOne(x => x.Ticket).WithMany(t => t.Messages).HasForeignKey(x => x.TicketId).OnDelete(DeleteBehavior.Cascade);
+        e.HasOne(x => x.Sender).WithMany().HasForeignKey(x => x.SenderId).OnDelete(DeleteBehavior.SetNull);
+        e.HasIndex(x => new { x.TicketId, x.CreatedAt }).HasDatabaseName("idx_ticket_msg_ticket_created");
     }
 }
 

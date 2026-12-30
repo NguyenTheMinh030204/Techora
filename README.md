@@ -78,8 +78,8 @@ TECHORA/
 │   │   ├── TechoraDbContext.cs      # DbContext hợp nhất 5 module
 │   │   ├── DatabaseInitializer.cs   # Khởi tạo schema bổ sung & seed tài khoản dev
 │   │   └── DemoDataSeeder.cs        # Nạp 50 sản phẩm, specs, ảnh MinIO & bucket policy (--seed-demo)
-│   ├── Infrastructure/              # MinioStorageService, OtpSenderService
-│   └── Modules/                     # 40 Controllers chia theo Client/ và Admin/
+│   ├── Infrastructure/              # MinioStorageService, OtpSenderService, OrderEmailOutboxEventDispatcher
+│   └── Modules/                     # 41 Controllers chia theo Client/ và Admin/
 ├── Techora.Identity/                # Đăng ký, đăng nhập, OTP, Google OAuth, JWT, địa chỉ, phân quyền
 ├── Techora.Catalog/                 # Danh mục, thương hiệu, CategoryBrand, sản phẩm, specs, đánh giá
 ├── Techora.Commerce/                # Giỏ hàng, wishlist, tồn kho, giữ chỗ kho, IMEI/Luhn, voucher, flash sale
@@ -106,10 +106,13 @@ TECHORA/
   - Policy `auth-strict` cho các endpoint xác thực nhạy cảm.
   - Policy `order-checkout` giới hạn tần suất tạo đơn theo user/IP.
   - Global rate limiter cho các route công khai (bỏ qua `/health`, `/scalar`, `/openapi`).
-- **Toàn vẹn tồn kho & Đặt hàng**:
+- **Toàn vẹn tồn kho, Khuyến mãi & Đặt hàng**:
   - Hỗ trợ `Idempotency-Key` (kèm unique index `(user_id, idempotency_key)` trên bảng `orders`) chống tạo trùng đơn khi retry.
   - Cơ chế `StockReservation` và `InventoryResilience` (Circuit Breaker + Concurrency limiter) bảo vệ trừ/giữ tồn kho.
   - Quản lý vòng đời IMEI/Serial (kiểm tra chuẩn Luhn) và nhật ký `imei_histories` gắn với đơn hàng & bảo hành.
+  - Voucher hỗ trợ giới hạn lượt/khách hàng (`PerUserLimit`), phạm vi danh mục/sản phẩm và tự động hoàn lượt khi hủy đơn, hủy thanh toán QR hoặc quá hạn thanh toán; Flash Sale hỗ trợ giới hạn suất (`StockLimit`, `MaxPerUser`).
+  - Support Ticket hỗ trợ trao đổi 2 chiều (`support_ticket_messages`) kèm kiểm soát whitelist `Priority`/`Status`, và quản trị Banner động từ DB (`banners`).
+  - Outbox worker (`OrderEmailOutboxEventDispatcher`) gửi email xác nhận đơn hàng/thanh toán/hủy qua MailKit khi cấu hình SMTP; Audit Log ghi nhận đầy đủ các thao tác quản trị (User, Kho, Khuyến mãi, Đổi trả, FAQ, Banner, Ticket).
 
 ---
 
@@ -123,7 +126,7 @@ Mọi controller đều mở đồng thời route `/api/v1/...` và alias tươn
 | **Catalog** | `categories/*`, `brands/*`, `products/*`, `reviews/*` | `admin/categories/*`, `admin/brands/*`, `admin/products/*`, `admin/reviews/*`, `admin/storage/*` |
 | **Commerce** | `cart/*`, `wishlists/*`, `promotions/*`, `vouchers/*`, `imeis/*` | `admin/inventories/*`, `admin/imeis/*`, `admin/promotions/*`, `admin/vouchers/*` |
 | **Ordering** | `orders/*`, `payments/*`, `shipments/*`, `returns/*` | `admin/orders/*`, `admin/payments/*`, `admin/shipments/*`, `admin/returns/*` |
-| **Portal** | `banners/*`, `faqs/*`, `notifications/*`, `support-tickets/*`, `chat/*` | `admin/reports/*`, `admin/realtime/*`, `admin/chat/*`, `admin/support-tickets/*`, `admin/faqs/*`, `admin/audit-logs/*` |
+| **Portal** | `banners/*`, `faqs/*`, `notifications/*`, `support-tickets/*`, `chat/*` | `admin/reports/*`, `admin/realtime/*`, `admin/banners/*`, `admin/chat/*`, `admin/support-tickets/*`, `admin/faqs/*`, `admin/audit-logs/*` |
 
 - **Health Check**: `GET /health`
 - **OpenAPI UI (Development)**: `GET /scalar/v1`

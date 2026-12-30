@@ -30,17 +30,20 @@ public sealed class AdminFaqsController : ControllerBase
         [FromBody] FaqRequest request, CancellationToken ct) =>
         StatusCode(
             StatusCodes.Status201Created,
-            ApiResponse<FaqResponseDto>.Created("Thêm FAQ thành công", await _service.CreateFaqAsync(request, ct)));
+            ApiResponse<FaqResponseDto>.Created("Thêm FAQ thành công", await _service.CreateFaqAsync(request, ct, GetUserId())));
 
     [HttpPut("{id:long}")]
     public async Task<ActionResult<ApiResponse<FaqResponseDto>>> UpdateFaq(
         long id, [FromBody] FaqRequest request, CancellationToken ct) =>
-        Ok(ApiResponse<FaqResponseDto>.Ok("Cập nhật FAQ thành công", await _service.UpdateFaqAsync(id, request, ct)));
+        Ok(ApiResponse<FaqResponseDto>.Ok("Cập nhật FAQ thành công", await _service.UpdateFaqAsync(id, request, ct, GetUserId())));
 
     [HttpDelete("{id:long}")]
     public async Task<ActionResult<ApiResponse<object>>> DeleteFaq(long id, CancellationToken ct)
     {
-        await _service.DeleteFaqAsync(id, ct);
+        await _service.DeleteFaqAsync(id, ct, GetUserId());
         return Ok(ApiResponse<object>.Ok("Xóa FAQ thành công", null));
     }
+
+    private long? GetUserId() =>
+        long.TryParse(User.FindFirst(SecurityConstants.ClaimUserId)?.Value, out var id) ? id : null;
 }

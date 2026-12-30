@@ -13,6 +13,35 @@ public sealed record BannerItemDto(
     string CtaText,
     string Type);
 
+public sealed record BannerUpsertRequest(
+    [Required(ErrorMessage = "Tiêu đề banner không được để trống"), MaxLength(200)]
+    string? Title,
+    [MaxLength(400)]
+    string? Subtitle,
+    [Required(ErrorMessage = "Đường dẫn ảnh banner không được để trống"), MaxLength(1000)]
+    string? ImageUrl,
+    [Required(ErrorMessage = "Đường dẫn đích không được để trống"), MaxLength(500)]
+    string? TargetUrl,
+    [MaxLength(100)]
+    string? CtaText,
+    [MaxLength(50)]
+    string? Type = "PROMOTION",
+    int SortOrder = 0,
+    bool IsVisible = true);
+
+public sealed record AdminBannerResponseDto(
+    long BannerId,
+    string Title,
+    string Subtitle,
+    string ImageUrl,
+    string TargetUrl,
+    string CtaText,
+    string Type,
+    int SortOrder,
+    bool IsVisible,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
+
 // DTO FAQ
 public sealed record FaqRequest(
     [Required(ErrorMessage = "Danh mục FAQ không được để trống"), MaxLength(100)]
@@ -72,6 +101,20 @@ public sealed record SupportTicketResolveRequest(
     string? Priority = null,
     string? ResolutionNote = null);
 
+public sealed record SupportTicketMessageCreateRequest(
+    [Required(ErrorMessage = "Nội dung phản hồi không được để trống")]
+    [MaxLength(4000, ErrorMessage = "Nội dung phản hồi tối đa 4000 ký tự")]
+    string? Content);
+
+public sealed record SupportTicketMessageResponseDto(
+    long MessageId,
+    long TicketId,
+    long? SenderId,
+    string SenderName,
+    string SenderRole,
+    string Content,
+    DateTime CreatedAt);
+
 public sealed record SupportTicketResponseDto(
     long TicketId,
     long UserId,
@@ -85,7 +128,8 @@ public sealed record SupportTicketResponseDto(
     string? HandledBy,
     DateTime? ResolvedAt,
     DateTime CreatedAt,
-    DateTime UpdatedAt);
+    DateTime UpdatedAt,
+    List<SupportTicketMessageResponseDto>? Messages = null);
 
 public sealed class AdminSupportTicketListResponseDto : PageResponse<SupportTicketResponseDto>
 {

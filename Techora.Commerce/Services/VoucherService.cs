@@ -1,6 +1,7 @@
 using Techora.Catalog.Entities;
 using Techora.Identity.Entities;
 using System.Globalization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Techora.Commerce.Data;
 using Techora.Commerce.Entities;
@@ -13,7 +14,7 @@ namespace Techora.Commerce.Services;
 public interface IVoucherService
 {
     Task<List<ValidVoucherResponseDto>> GetValidVouchersAsync(decimal? minOrderValue, CancellationToken ct);
-    Task<ApplyVoucherResponseDto> ApplyVoucherAsync(ApplyVoucherRequest request, CancellationToken ct);
+    Task<ApplyVoucherResponseDto> ApplyVoucherAsync(ApplyVoucherRequest request, CancellationToken ct, long? userId = null);
     Task<PageResponse<AdminVoucherItemResponseDto>> GetAdminVouchersAsync(
         int page, int size, string? keyword, string? status, CancellationToken ct);
     Task<CreateVoucherResponseDto> CreateVoucherAsync(long adminUserId, CreateVoucherRequest request, CancellationToken ct);
@@ -26,8 +27,33 @@ public sealed class VoucherService : IVoucherService
 {
     private static readonly SemaphoreSlim InMemoryVoucherLock = new(1, 1);
     private readonly ICommerceDbContext _db;
+    private readonly IVoucherUsageHistoryReader? _usageReader;
 
-    public VoucherService(ICommerceDbContext db) => _db = db;
+    public VoucherService(ICommerceDbContext db, IVoucherUsageHistoryReader? usageReader = null)
+    {
+        _db = db;
+        _usageReader = usageReader;
+    }
+
+    private static List<long>? ParseIdList(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            var list = JsonSerializer.Deserialize<List<long>>(json);
+            return list is { Count: > 0 } ? list : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? SerializeIdList(List<long>? ids)
+    {
+        var cleaned = ids?.Where(id => id > 0).Distinct().ToList();
+        return cleaned is { Count: > 0 } ? JsonSerializer.Serialize(cleaned) : null;
+    }
 
     public async Task<List<ValidVoucherResponseDto>> GetValidVouchersAsync(decimal? minOrderValue, CancellationToken ct)
     {
@@ -62,13 +88,16 @@ public sealed class VoucherService : IVoucherService
                 v.UsedCount,
                 remaining,
                 FormatIsoUtc(v.StartDate),
-                FormatIsoUtc(v.EndDate)));
+                FormatIsoUtc(v.EndDate),
+                v.PerUserLimit,
+                ParseIdList(v.ApplicableCategoryIdsJson),
+                ParseIdList(v.ApplicableProductIdsJson)));
         }
 
         return result;
     }
 
-    public async Task<ApplyVoucherResponseDto> ApplyVoucherAsync(ApplyVoucherRequest request, CancellationToken ct)
+    public async Task<ApplyVoucherResponseDto> ApplyVoucherAsync(ApplyVoucherRequest request, CancellationToken ct, long? userId = null)
     {
         var code = request.Code!.Trim();
         var upperCode = code.ToUpperInvariant();
@@ -107,6 +136,41 @@ public sealed class VoucherService : IVoucherService
             throw AppException.BadRequest(
                 $"Mã giảm giá '{code}' đã hết lượt sử dụng trên toàn hệ thống!",
                 "ERR_VOUCHER_LIMIT_REACHED");
+        }
+
+        if (voucher.PerUserLimit is > 0 && userId.HasValue && _usageReader is not null)
+        {
+            var userUsed = await _usageReader.CountUserVoucherUsageAsync(userId.Value, voucher.VoucherId, ct);
+            if (userUsed >= voucher.PerUserLimit.Value)
+            {
+                throw AppException.BadRequest(
+                    $"Bạn đã dùng hết giới hạn ({voucher.PerUserLimit.Value} lần) cho mã giảm giá '{voucher.VoucherCode}'!",
+                    "ERR_VOUCHER_USER_LIMIT_REACHED");
+            }
+        }
+
+        var allowedProducts = ParseIdList(voucher.ApplicableProductIdsJson);
+        if (allowedProducts is { Count: > 0 } && request.ProductIds is { Count: > 0 })
+        {
+            var hasMatchedProduct = request.ProductIds.Any(id => allowedProducts.Contains(id));
+            if (!hasMatchedProduct)
+            {
+                throw AppException.BadRequest(
+                    $"Mã giảm giá '{voucher.VoucherCode}' không áp dụng cho các sản phẩm trong đơn hàng này!",
+                    "ERR_VOUCHER_SCOPE_MISMATCH");
+            }
+        }
+
+        var allowedCategories = ParseIdList(voucher.ApplicableCategoryIdsJson);
+        if (allowedCategories is { Count: > 0 } && request.CategoryIds is { Count: > 0 })
+        {
+            var hasMatchedCategory = request.CategoryIds.Any(id => allowedCategories.Contains(id));
+            if (!hasMatchedCategory)
+            {
+                throw AppException.BadRequest(
+                    $"Mã giảm giá '{voucher.VoucherCode}' chỉ áp dụng cho danh mục sản phẩm chỉ định!",
+                    "ERR_VOUCHER_SCOPE_MISMATCH");
+            }
         }
 
         var subtotal = request.Subtotal!.Value;
@@ -195,7 +259,10 @@ public sealed class VoucherService : IVoucherService
             v.UsedCount,
             FormatIsoUtc(v.StartDate),
             FormatIsoUtc(v.EndDate),
-            v.IsActive)).ToList();
+            v.IsActive,
+            v.PerUserLimit,
+            ParseIdList(v.ApplicableCategoryIdsJson),
+            ParseIdList(v.ApplicableProductIdsJson))).ToList();
 
         return PageResponse<AdminVoucherItemResponseDto>.Of(items, safePage, safeSize, total);
     }
@@ -253,6 +320,10 @@ public sealed class VoucherService : IVoucherService
         {
             throw AppException.BadRequest("Giá trị đơn tối thiểu không được nhỏ hơn 0!", "INVALID_REQUEST");
         }
+        if (request.PerUserLimit is <= 0)
+        {
+            throw AppException.BadRequest("Giới hạn lượt dùng mỗi khách hàng phải lớn hơn 0!", "INVALID_REQUEST");
+        }
 
         var voucher = new VoucherEntity
         {
@@ -264,6 +335,9 @@ public sealed class VoucherService : IVoucherService
             MinOrderValue = request.MinOrderValue,
             UsageLimit = request.UsageLimit,
             UsedCount = 0,
+            PerUserLimit = request.PerUserLimit,
+            ApplicableCategoryIdsJson = SerializeIdList(request.ApplicableCategoryIds),
+            ApplicableProductIdsJson = SerializeIdList(request.ApplicableProductIds),
             StartDate = startAt,
             EndDate = expiredAt,
             IsActive = request.IsActive ?? true,
@@ -297,7 +371,10 @@ public sealed class VoucherService : IVoucherService
             FormatIsoUtc(voucher.StartDate),
             FormatIsoUtc(voucher.EndDate),
             voucher.IsActive,
-            FormatIsoUtc(voucher.CreatedAt)!);
+            FormatIsoUtc(voucher.CreatedAt)!,
+            voucher.PerUserLimit,
+            ParseIdList(voucher.ApplicableCategoryIdsJson),
+            ParseIdList(voucher.ApplicableProductIdsJson));
     }
 
     public async Task<ToggleVoucherResponseDto> ToggleVoucherAsync(long adminUserId, long id, CancellationToken ct)

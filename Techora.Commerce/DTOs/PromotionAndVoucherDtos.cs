@@ -7,7 +7,9 @@ public sealed record PromotionVariantItemRequest(
     long? VariantId,
     [Required(ErrorMessage = "Giá khuyến mãi (promoPrice) không được để trống")]
     [Range(typeof(decimal), "0.01", "999999999999", ErrorMessage = "Giá khuyến mãi phải lớn hơn 0")]
-    decimal? PromoPrice);
+    decimal? PromoPrice,
+    int? StockLimit = null,
+    int? MaxPerUser = null);
 
 public sealed record CreatePromotionRequest(
     [Required(ErrorMessage = "Tên chiến dịch khuyến mãi không được để trống")]
@@ -38,7 +40,10 @@ public sealed record ActivePromotionVariantResponseDto(
     decimal ListPrice,
     decimal PromoPrice,
     int DiscountPercent,
-    int AvailableQty);
+    int AvailableQty,
+    int? StockLimit = null,
+    int SoldQty = 0,
+    int? MaxPerUser = null);
 
 public sealed record ActivePromotionResponseDto(
     long PromotionId,
@@ -80,7 +85,9 @@ public sealed record ApplyVoucherRequest(
     string? Code,
     [Required(ErrorMessage = "Tổng tiền đơn hàng (subtotal) không được để trống")]
     [Range(typeof(decimal), "0", "999999999999", ErrorMessage = "Tổng tiền đơn hàng không được nhỏ hơn 0")]
-    decimal? Subtotal);
+    decimal? Subtotal,
+    List<long>? ProductIds = null,
+    List<long>? CategoryIds = null);
 
 public sealed record ApplyVoucherResponseDto(
     long VoucherId,
@@ -103,7 +110,10 @@ public sealed record ValidVoucherResponseDto(
     int UsedCount,
     int? RemainingCount,
     string? StartAt,
-    string? ExpiredAt);
+    string? ExpiredAt,
+    int? PerUserLimit = null,
+    List<long>? ApplicableCategoryIds = null,
+    List<long>? ApplicableProductIds = null);
 
 public sealed record CreateVoucherRequest(
     [Required(ErrorMessage = "Mã voucher không được để trống")]
@@ -125,7 +135,10 @@ public sealed record CreateVoucherRequest(
     string? StartAt,
     [Required(ErrorMessage = "Thời gian hết hạn (expiredAt) không được để trống")]
     string? ExpiredAt,
-    bool? IsActive = true);
+    bool? IsActive = true,
+    int? PerUserLimit = null,
+    List<long>? ApplicableCategoryIds = null,
+    List<long>? ApplicableProductIds = null);
 
 public sealed record AdminVoucherItemResponseDto(
     long VoucherId,
@@ -139,7 +152,10 @@ public sealed record AdminVoucherItemResponseDto(
     int UsedCount,
     string? StartAt,
     string? ExpiredAt,
-    bool IsActive);
+    bool IsActive,
+    int? PerUserLimit = null,
+    List<long>? ApplicableCategoryIds = null,
+    List<long>? ApplicableProductIds = null);
 
 public sealed record CreateVoucherResponseDto(
     long VoucherId,
@@ -153,7 +169,10 @@ public sealed record CreateVoucherResponseDto(
     string? StartAt,
     string? ExpiredAt,
     bool IsActive,
-    string CreatedAt);
+    string CreatedAt,
+    int? PerUserLimit = null,
+    List<long>? ApplicableCategoryIds = null,
+    List<long>? ApplicableProductIds = null);
 
 public sealed record ToggleVoucherResponseDto(
     long VoucherId,

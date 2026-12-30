@@ -274,4 +274,88 @@ public sealed class Phase5PortalTests
         Assert.Equal("ASSIGNED", history!.Data!.Conversation.Status);
         Assert.True(history.Data.Messages.Count >= 5);
     }
+
+    [Fact]
+    public async Task SupportTicket_TwoWayThread_Validation_And_BannerCrud_Work()
+    {
+        using var factory = new TechoraApiFactory();
+        var adminClient = await CreateAuthenticatedClientAsync(factory, "admin.t2@techora.vn", "0986666661", UserRole.ADMIN);
+        var staffClient = await CreateAuthenticatedClientAsync(factory, "staff.t2@techora.vn", "0986666662", UserRole.STAFF);
+        var custClient = await CreateAuthenticatedClientAsync(factory, "cust.t2@techora.vn", "0986666663", UserRole.CUSTOMER);
+        var otherCustClient = await CreateAuthenticatedClientAsync(factory, "other.t2@techora.vn", "0986666664", UserRole.CUSTOMER);
+        var publicClient = factory.CreateClient();
+
+        // 1. Kiểm tra whitelist priority & status
+        var badPriority = await custClient.PostAsJsonAsync(
+            "/api/v1/support-tickets",
+            new SupportTicketCreateRequest("Lỗi sạc", "Sạc không vào pin", "SUPER_DUPER"));
+        Assert.Equal(HttpStatusCode.BadRequest, badPriority.StatusCode);
+
+        var createdResp = await custClient.PostAsJsonAsync(
+            "/api/v1/support-tickets",
+            new SupportTicketCreateRequest("Lỗi sạc", "Sạc không vào pin", "HIGH"));
+        Assert.Equal(HttpStatusCode.Created, createdResp.StatusCode);
+        var ticket = (await createdResp.Content.ReadFromJsonAsync<ApiResponse<SupportTicketResponseDto>>(JsonOpts))!.Data!;
+
+        var badStatus = await staffClient.PutAsJsonAsync(
+            $"/api/v1/admin/support-tickets/{ticket.TicketId}",
+            new SupportTicketResolveRequest("UNKNOWN_STATUS", "HIGH", "note"));
+        Assert.Equal(HttpStatusCode.BadRequest, badStatus.StatusCode);
+
+        // 2. Trao đổi 2 chiều & chống IDOR
+        var staffMsg = await staffClient.PostAsJsonAsync(
+            $"/api/v1/admin/support-tickets/{ticket.TicketId}/messages",
+            new SupportTicketMessageCreateRequest("Bạn vui lòng gửi ảnh củ sạc nhé."));
+        Assert.Equal(HttpStatusCode.Created, staffMsg.StatusCode);
+
+        var idorMsg = await otherCustClient.PostAsJsonAsync(
+            $"/api/v1/support-tickets/{ticket.TicketId}/messages",
+            new SupportTicketMessageCreateRequest("Tin nhắn giả mạo"));
+        Assert.Equal(HttpStatusCode.Forbidden, idorMsg.StatusCode);
+
+        var custMsg = await custClient.PostAsJsonAsync(
+            $"/api/v1/support-tickets/{ticket.TicketId}/messages",
+            new SupportTicketMessageCreateRequest("Mình đã thử đổi dây khác nhưng vẫn không vào."));
+        Assert.Equal(HttpStatusCode.Created, custMsg.StatusCode);
+
+        // Staff đánh dấu RESOLVED, sau đó khách nhắn thêm -> tự mở lại OPEN
+        Assert.Equal(HttpStatusCode.OK, (await staffClient.PutAsJsonAsync(
+            $"/api/v1/admin/support-tickets/{ticket.TicketId}",
+            new SupportTicketResolveRequest("RESOLVED", "HIGH", "Mời bạn mang máy ra cửa hàng gần nhất."))).StatusCode);
+
+        var reopenMsg = await custClient.PostAsJsonAsync(
+            $"/api/v1/support-tickets/{ticket.TicketId}/messages",
+            new SupportTicketMessageCreateRequest("Cho mình xin địa chỉ chi nhánh Hà Nội."));
+        Assert.Equal(HttpStatusCode.Created, reopenMsg.StatusCode);
+
+        var myTickets = (await (await custClient.GetAsync("/api/v1/support-tickets"))
+            .Content.ReadFromJsonAsync<ApiResponse<List<SupportTicketResponseDto>>>(JsonOpts))!.Data!;
+        Assert.Equal("OPEN", myTickets[0].Status);
+        Assert.True(myTickets[0].Messages!.Count >= 4);
+
+        // Đóng / từ chối -> chặn khách gửi thêm
+        Assert.Equal(HttpStatusCode.OK, (await staffClient.PutAsJsonAsync(
+            $"/api/v1/admin/support-tickets/{ticket.TicketId}",
+            new SupportTicketResolveRequest("CLOSED", null, "Đã hỗ trợ xong."))).StatusCode);
+
+        var blockedMsg = await custClient.PostAsJsonAsync(
+            $"/api/v1/support-tickets/{ticket.TicketId}/messages",
+            new SupportTicketMessageCreateRequest("Nhắn sau khi đóng"));
+        Assert.Equal(HttpStatusCode.BadRequest, blockedMsg.StatusCode);
+
+        // 3. Banner Admin CRUD & Public đọc từ DB
+        var createBanner = await adminClient.PostAsJsonAsync(
+            "/api/v1/admin/banners",
+            new BannerUpsertRequest("TẾT CÔNG NGHỆ", "Giảm sốc 50%", "https://cdn.techora.vn/tet.png", "/products?sale=true", "Mua ngay", "TET_SALE", 1, true));
+        Assert.Equal(HttpStatusCode.Created, createBanner.StatusCode);
+        var banner = (await createBanner.Content.ReadFromJsonAsync<ApiResponse<AdminBannerResponseDto>>(JsonOpts))!.Data!;
+
+        var publicBanners = (await (await publicClient.GetAsync("/api/v1/banners"))
+            .Content.ReadFromJsonAsync<ApiResponse<List<BannerItemDto>>>(JsonOpts))!.Data!;
+        Assert.Single(publicBanners);
+        Assert.Equal("TẾT CÔNG NGHỆ", publicBanners[0].Title);
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await staffClient.DeleteAsync($"/api/v1/admin/banners/{banner.BannerId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await adminClient.DeleteAsync($"/api/v1/admin/banners/{banner.BannerId}")).StatusCode);
+    }
 }

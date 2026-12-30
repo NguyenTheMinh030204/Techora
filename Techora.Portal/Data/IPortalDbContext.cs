@@ -18,8 +18,10 @@ public interface IPortalDbContext
     DbSet<OrderItemEntity> OrderItems { get; }
 
     DbSet<FaqEntity> Faqs { get; }
+    DbSet<BannerEntity> Banners { get; }
     DbSet<NotificationEntity> Notifications { get; }
     DbSet<SupportTicketEntity> SupportTickets { get; }
+    DbSet<SupportTicketMessageEntity> SupportTicketMessages { get; }
     DbSet<ChatConversationEntity> ChatConversations { get; }
     DbSet<ChatMessageEntity> ChatMessages { get; }
 

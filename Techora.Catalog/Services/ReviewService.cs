@@ -24,17 +24,20 @@ public sealed class ReviewService : IReviewService
     private readonly IOrderPurchaseVerifier _purchaseVerifier;
     private readonly IStorefrontRealtimeNotifier? _storefrontRealtime;
     private readonly IAdminRealtimeNotifier? _adminRealtime;
+    private readonly IMediaUrlResolver? _mediaUrlResolver;
 
     public ReviewService(
         ICatalogDbContext db,
         IOrderPurchaseVerifier purchaseVerifier,
         IStorefrontRealtimeNotifier? storefrontRealtime = null,
-        IAdminRealtimeNotifier? adminRealtime = null)
+        IAdminRealtimeNotifier? adminRealtime = null,
+        IMediaUrlResolver? mediaUrlResolver = null)
     {
         _db = db;
         _purchaseVerifier = purchaseVerifier;
         _storefrontRealtime = storefrontRealtime;
         _adminRealtime = adminRealtime;
+        _mediaUrlResolver = mediaUrlResolver;
     }
 
     public async Task<ProductReviewsResponseDto> GetProductReviewsAsync(long productId, int page, int size, CancellationToken ct = default)
@@ -99,16 +102,31 @@ public sealed class ReviewService : IReviewService
             IsVerifiedPurchase = isVerifiedPurchase
         };
 
-        if (request.ImageUrls is { Count: > 0 })
+        var resolvedUrls = new List<string>();
+        if (request.UploadIds is { Count: > 0 } && _mediaUrlResolver is not null)
         {
-            var idx = 0;
-            foreach (var url in request.ImageUrls.Take(5))
+            foreach (var uploadId in request.UploadIds.Where(id => !string.IsNullOrWhiteSpace(id)).Take(5))
             {
+                var url = await _mediaUrlResolver.ResolveConfirmedUploadUrlAsync(uploadId.Trim(), "REVIEWS", ct);
                 if (!string.IsNullOrWhiteSpace(url))
                 {
-                    entity.Images.Add(new ReviewImageEntity { ImageUrl = url.Trim(), SortOrder = idx++ });
+                    resolvedUrls.Add(url.Trim());
                 }
             }
+        }
+
+        if (request.ImageUrls is { Count: > 0 })
+        {
+            foreach (var url in request.ImageUrls.Where(u => !string.IsNullOrWhiteSpace(u)))
+            {
+                resolvedUrls.Add(url.Trim());
+            }
+        }
+
+        var idx = 0;
+        foreach (var url in resolvedUrls.Distinct(StringComparer.OrdinalIgnoreCase).Take(5))
+        {
+            entity.Images.Add(new ReviewImageEntity { ImageUrl = url, SortOrder = idx++ });
         }
 
         _db.Reviews.Add(entity);

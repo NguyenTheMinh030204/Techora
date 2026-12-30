@@ -29,8 +29,11 @@ public sealed class VouchersController : ControllerBase
     [HttpPost("apply")]
     [Authorize]
     public async Task<ActionResult<ApiResponse<ApplyVoucherResponseDto>>> ApplyVoucher(
-        [FromBody] ApplyVoucherRequest request, CancellationToken ct) =>
-        Ok(ApiResponse<ApplyVoucherResponseDto>.Ok(
+        [FromBody] ApplyVoucherRequest request, CancellationToken ct)
+    {
+        var userId = long.TryParse(User.FindFirst(SecurityConstants.ClaimUserId)?.Value, out var id) ? id : (long?)null;
+        return Ok(ApiResponse<ApplyVoucherResponseDto>.Ok(
             "Áp dụng mã giảm giá thành công!",
-            await _service.ApplyVoucherAsync(request, ct)));
+            await _service.ApplyVoucherAsync(request, ct, userId)));
+    }
 }

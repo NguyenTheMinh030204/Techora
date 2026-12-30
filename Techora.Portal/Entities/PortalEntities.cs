@@ -15,6 +15,21 @@ public sealed class FaqEntity
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
+public sealed class BannerEntity
+{
+    public long BannerId { get; set; }
+    public string Title { get; set; } = string.Empty;
+    public string Subtitle { get; set; } = string.Empty;
+    public string ImageUrl { get; set; } = string.Empty;
+    public string TargetUrl { get; set; } = "/products";
+    public string CtaText { get; set; } = "Khám phá ngay";
+    public string Type { get; set; } = "PROMOTION";
+    public int SortOrder { get; set; }
+    public bool IsVisible { get; set; } = true;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
 public sealed class NotificationEntity
 {
     public long NotificationId { get; set; }
@@ -45,6 +60,21 @@ public sealed class SupportTicketEntity
     public DateTime? ResolvedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+
+    public ICollection<SupportTicketMessageEntity> Messages { get; set; } = new List<SupportTicketMessageEntity>();
+}
+
+public sealed class SupportTicketMessageEntity
+{
+    public long MessageId { get; set; }
+    public long TicketId { get; set; }
+    public SupportTicketEntity Ticket { get; set; } = null!;
+    public long? SenderId { get; set; }
+    public UserEntity? Sender { get; set; }
+
+    public string SenderRole { get; set; } = "CUSTOMER"; // CUSTOMER | STAFF | ADMIN
+    public string Content { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 public sealed class ChatConversationEntity

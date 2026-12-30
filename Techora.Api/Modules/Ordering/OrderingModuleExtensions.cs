@@ -1,4 +1,5 @@
 using Techora.Api.Data;
+using Techora.Api.Infrastructure;
 using Techora.Ordering.Data;
 using Techora.Ordering.Services;
 using Techora.Ordering.Workers;
@@ -20,9 +21,11 @@ public static class OrderingModuleExtensions
         services.AddScoped<IReturnService, ReturnService>();
         services.AddScoped<IOrderPurchaseVerifier, OrderPurchaseVerifier>();
         services.AddScoped<IOrderCodeLookup, OrderCodeLookup>();
+        services.AddScoped<IVoucherUsageHistoryReader, OrderCrossModuleReaders>();
+        services.AddScoped<IUserOrderStatsReader, OrderCrossModuleReaders>();
 
         services.AddScoped<IOrderExpirationProcessor, OrderExpirationProcessor>();
-        services.AddScoped<IOutboxEventDispatcher, InProcessOutboxEventDispatcher>();
+        services.AddScoped<IOutboxEventDispatcher, OrderEmailOutboxEventDispatcher>();
         services.AddScoped<IOutboxProcessor, OutboxProcessor>();
 
         services.AddHostedService<OrderExpirationBackgroundService>();

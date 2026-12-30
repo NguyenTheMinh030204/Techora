@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Techora.Identity.Data;
 using Techora.Identity.Entities;
 using Techora.Identity.DTOs;
+using Techora.Shared.Contracts;
 using Techora.Shared.Exceptions;
 
 namespace Techora.Identity.Services;
@@ -19,10 +20,12 @@ public interface IAdminUsersService
 public sealed class AdminUsersService : IAdminUsersService
 {
     private readonly IIdentityDbContext _db;
+    private readonly IUserOrderStatsReader? _orderStatsReader;
 
-    public AdminUsersService(IIdentityDbContext db)
+    public AdminUsersService(IIdentityDbContext db, IUserOrderStatsReader? orderStatsReader = null)
     {
         _db = db;
+        _orderStatsReader = orderStatsReader;
     }
 
     public async Task<AdminUsersListResponse> GetUsersListAsync(
@@ -64,21 +67,41 @@ public sealed class AdminUsersService : IAdminUsersService
         var totalElements = await query.LongCountAsync(ct);
         var totalPages = (int)Math.Ceiling(totalElements / (double)safeLimit);
 
-        var pageUsers = await query
+        var rawPageUsers = await query
             .Skip((safePage - 1) * safeLimit)
             .Take(safeLimit)
-            .Select(u => new AdminUserItemDto(
+            .Select(u => new
+            {
                 u.UserId,
                 u.FullName,
                 u.Email,
-                u.Phone ?? string.Empty,
-                u.Role.ToString(),
-                u.Status.ToString(),
+                Phone = u.Phone ?? string.Empty,
+                Role = u.Role.ToString(),
+                Status = u.Status.ToString(),
                 u.LockReason,
-                0,
-                0m,
-                u.CreatedAt.ToString("O")))
+                u.CreatedAt
+            })
             .ToListAsync(ct);
+
+        var orderStats = _orderStatsReader is not null && rawPageUsers.Count > 0
+            ? await _orderStatsReader.GetOrderStatsByUserIdsAsync(rawPageUsers.Select(u => u.UserId).ToList(), ct)
+            : new Dictionary<long, (int TotalOrders, decimal TotalSpent)>();
+
+        var pageUsers = rawPageUsers.Select(u =>
+        {
+            var stat = orderStats.GetValueOrDefault(u.UserId);
+            return new AdminUserItemDto(
+                u.UserId,
+                u.FullName,
+                u.Email,
+                u.Phone,
+                u.Role,
+                u.Status,
+                u.LockReason,
+                stat.TotalOrders,
+                stat.TotalSpent,
+                u.CreatedAt.ToString("O"));
+        }).ToList();
 
         var stats = await GetSummaryAsync(ct);
 

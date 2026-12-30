@@ -123,6 +123,9 @@ public sealed class PromotionVariantEntity
     public long VariantId { get; set; }
     public ProductVariantEntity Variant { get; set; } = null!;
     public decimal PromotionalPrice { get; set; }
+    public int? StockLimit { get; set; }
+    public int SoldQty { get; set; }
+    public int? MaxPerUser { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -137,6 +140,9 @@ public sealed class VoucherEntity
     public decimal? MaxDiscountAmount { get; set; }
     public int? UsageLimit { get; set; }
     public int UsedCount { get; set; }
+    public int? PerUserLimit { get; set; }
+    public string? ApplicableCategoryIdsJson { get; set; }
+    public string? ApplicableProductIdsJson { get; set; }
     public DateTime? StartDate { get; set; }
     public DateTime? EndDate { get; set; }
     public bool IsActive { get; set; } = true;

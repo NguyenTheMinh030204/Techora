@@ -35,17 +35,20 @@ public sealed class PaymentService : IPaymentService
     private readonly IStockReservationService _stockReservation;
     private readonly IQrPaymentTokenService _qrTokenService;
     private readonly IQrPaymentRealtimeBroadcaster _qrRealtime;
+    private readonly IVoucherService? _vouchers;
 
     public PaymentService(
         IOrderingDbContext db,
         IStockReservationService stockReservation,
         IQrPaymentTokenService qrTokenService,
-        IQrPaymentRealtimeBroadcaster qrRealtime)
+        IQrPaymentRealtimeBroadcaster qrRealtime,
+        IVoucherService? vouchers = null)
     {
         _db = db;
         _stockReservation = stockReservation;
         _qrTokenService = qrTokenService;
         _qrRealtime = qrRealtime;
+        _vouchers = vouchers;
     }
 
     public async Task<PaymentIntentResponseDto> CreatePaymentIntentAsync(
@@ -431,6 +434,10 @@ public sealed class PaymentService : IPaymentService
             order.PaymentStatus = "FAILED";
             order.CancelReason = reason;
             await _stockReservation.ReleaseStockForOrderAsync(order.OrderId, reason, ct);
+            if (order.VoucherId.HasValue && _vouchers is not null)
+            {
+                await _vouchers.DecrementUsageIfPossibleAsync(order.VoucherId.Value, now, ct);
+            }
             OrderStateMachine.TransitionOrder(_db, order, "CANCELLED", null, $"Thanh toán thất bại: {reason}", now);
         }
 

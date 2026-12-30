@@ -2,11 +2,14 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Techora.Catalog.Entities;
 using Techora.Commerce.Entities;
 using Techora.Identity.Entities;
 using Techora.Ordering.Entities;
 using Techora.Portal.Entities;
+using Techora.Portal.Services;
+using Techora.Shared.Options;
 
 namespace Techora.Api.Data;
 
@@ -50,6 +53,9 @@ public static class DatabaseInitializer
             await EnsureUserAvatarColumnAsync(db, logger, ct);
             await EnsureImeiSchemaAsync(db, logger, ct);
             await EnsureLiveChatTablesAsync(db, ct);
+            await EnsureSupportTicketMessagesTableAsync(db, ct);
+            await EnsureBannersTableAndSeedAsync(db, scope.ServiceProvider.GetRequiredService<IOptions<MinioOptions>>().Value, ct);
+            await EnsureVoucherAndPromotionLimitsAsync(db, logger, ct);
             await EnsureUserSearchHistoryTableAsync(db, ct);
             await EnsureOrderIdempotencyIndexAsync(db, logger, ct);
         }
@@ -198,6 +204,92 @@ public static class DatabaseInitializer
                 INDEX idx_chat_msg_conv_created (conversation_id, created_at)
             ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
             """, ct);
+    }
+
+    private static async Task EnsureSupportTicketMessagesTableAsync(TechoraDbContext db, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS support_ticket_messages (
+                message_id BIGINT NOT NULL AUTO_INCREMENT,
+                ticket_id BIGINT NOT NULL,
+                sender_id BIGINT NULL,
+                sender_role VARCHAR(32) NOT NULL,
+                content LONGTEXT NOT NULL,
+                created_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (message_id),
+                INDEX idx_ticket_msg_ticket_created (ticket_id, created_at)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
+    }
+
+    private static async Task EnsureBannersTableAndSeedAsync(TechoraDbContext db, MinioOptions minio, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE IF NOT EXISTS banners (
+                banner_id BIGINT NOT NULL AUTO_INCREMENT,
+                title VARCHAR(200) NOT NULL,
+                subtitle VARCHAR(400) NOT NULL,
+                image_url VARCHAR(1000) NOT NULL,
+                target_url VARCHAR(500) NOT NULL,
+                cta_text VARCHAR(100) NOT NULL,
+                type VARCHAR(50) NOT NULL DEFAULT 'PROMOTION',
+                sort_order INT NOT NULL DEFAULT 0,
+                is_visible TINYINT(1) NOT NULL DEFAULT 1,
+                created_at DATETIME(6) NOT NULL,
+                updated_at DATETIME(6) NOT NULL,
+                PRIMARY KEY (banner_id),
+                INDEX idx_banners_visible_sort (is_visible, sort_order)
+            ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+            """, ct);
+
+        if (!await db.Banners.AnyAsync(ct))
+        {
+            var now = DateTime.UtcNow;
+            var defaults = BannerService.BuildDefaultBanners(minio);
+            for (var i = 0; i < defaults.Count; i++)
+            {
+                var item = defaults[i];
+                db.Banners.Add(new BannerEntity
+                {
+                    Title = item.Title,
+                    Subtitle = item.Subtitle,
+                    ImageUrl = item.ImageUrl,
+                    TargetUrl = item.TargetUrl,
+                    CtaText = item.CtaText,
+                    Type = item.Type,
+                    SortOrder = i + 1,
+                    IsVisible = true,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+            }
+            await db.SaveChangesAsync(ct);
+        }
+    }
+
+    private static async Task EnsureVoucherAndPromotionLimitsAsync(TechoraDbContext db, ILogger logger, CancellationToken ct)
+    {
+        var alterStatements = new[]
+        {
+            "ALTER TABLE vouchers ADD COLUMN per_user_limit INT NULL AFTER used_count;",
+            "ALTER TABLE vouchers ADD COLUMN applicable_category_ids LONGTEXT NULL AFTER per_user_limit;",
+            "ALTER TABLE vouchers ADD COLUMN applicable_product_ids LONGTEXT NULL AFTER applicable_category_ids;",
+            "ALTER TABLE promotion_variants ADD COLUMN stock_limit INT NULL AFTER promotional_price;",
+            "ALTER TABLE promotion_variants ADD COLUMN sold_qty INT NOT NULL DEFAULT 0 AFTER stock_limit;",
+            "ALTER TABLE promotion_variants ADD COLUMN max_per_user INT NULL AFTER sold_qty;"
+        };
+
+        foreach (var sql in alterStatements)
+        {
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync(sql, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Skipping schema migration statement (column likely already exists): {Sql}", sql);
+            }
+        }
     }
 
     private static async Task EnsureUserSearchHistoryTableAsync(TechoraDbContext db, CancellationToken ct)

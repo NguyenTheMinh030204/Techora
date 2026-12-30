@@ -16,44 +16,13 @@ namespace Techora.Api.Modules.Portal.Controllers.Client;
 [Route("api/v1/banners")]
 public sealed class BannersController : ControllerBase
 {
-    private readonly MinioOptions _minio;
+    private readonly IBannerService _service;
 
-    public BannersController(IOptions<MinioOptions> minio) => _minio = minio.Value;
+    public BannersController(IBannerService service) => _service = service;
 
     [HttpGet]
     [AllowAnonymous]
-    public ActionResult<ApiResponse<List<BannerItemDto>>> GetActiveBanners()
-    {
-        var baseUrl = (_minio.PublicEndpoint ?? _minio.Endpoint).TrimEnd('/');
-        var bucket = _minio.BannersBucket;
-        var banners = new List<BannerItemDto>
-        {
-            new(
-                1,
-                "GIỜ VÀNG FLASH SALE",
-                "Săn deal cực hot – Đón công nghệ đỉnh cao",
-                $"{baseUrl}/{bucket}/banner1.png",
-                "/products?sale=true",
-                "Săn Deal Flash Sale",
-                "FLASH_SALE"),
-            new(
-                2,
-                "LAPTOP & PC CAO CẤP",
-                "Hiệu năng vượt trội • Kết nối tương lai",
-                $"{baseUrl}/{bucket}/banner2.png",
-                "/products?category=laptop",
-                "Khám Phá Laptop & PC",
-                "LAPTOP_PC"),
-            new(
-                3,
-                "ĐIỆN THOẠI & PHỤ KIỆN TECHORA",
-                "Chính hãng 100% • Giao nhanh toàn quốc",
-                $"{baseUrl}/{bucket}/banner3.png",
-                "/products?category=phone",
-                "Xem Điện Thoại",
-                "PHONE_ACCESSORY")
-        };
-
-        return Ok(ApiResponse<List<BannerItemDto>>.Ok("Lấy danh sách banner thành công", banners));
-    }
+    public async Task<ActionResult<ApiResponse<List<BannerItemDto>>>> GetActiveBanners(CancellationToken ct) =>
+        Ok(ApiResponse<List<BannerItemDto>>.Ok(
+            "Lấy danh sách banner thành công", await _service.GetActiveBannersAsync(ct)));
 }

@@ -159,7 +159,6 @@ public sealed class OrdersService : IOrdersService
 
         var now = DateTime.UtcNow;
         var activePromoMap = await _db.PromotionVariants
-            .AsNoTracking()
             .Include(pv => pv.Promotion)
             .Where(pv => variantIds.Contains(pv.VariantId)
                 && pv.Promotion.IsActive
@@ -170,13 +169,14 @@ public sealed class OrdersService : IOrdersService
             .OrderBy(pv => pv.PromotionalPrice)
             .ToListAsync(ct);
 
-        var promoPrices = new Dictionary<long, decimal>();
+        var promoByVariant = new Dictionary<long, PromotionVariantEntity>();
         foreach (var pv in activePromoMap)
         {
-            promoPrices.TryAdd(pv.VariantId, pv.PromotionalPrice);
+            promoByVariant.TryAdd(pv.VariantId, pv);
         }
 
         var productIds = variants.Values.Select(v => v.ProductId).Distinct().ToList();
+        var categoryIds = variants.Values.Select(v => v.Product.CategoryId).Distinct().ToList();
         var primaryImages = await _db.ProductImages
             .AsNoTracking()
             .Where(img => productIds.Contains(img.ProductId) && img.IsPrimary)
@@ -186,11 +186,22 @@ public sealed class OrdersService : IOrdersService
 
         var subtotal = 0m;
         var orderItems = new List<OrderItemEntity>(groupedItems.Count);
+        var appliedPromoUpdates = new List<(PromotionVariantEntity PromoVariant, int Qty)>();
         foreach (var reqItem in groupedItems)
         {
             var variant = variants[reqItem.VariantId];
             var basePrice = variant.SalePrice > 0 ? variant.SalePrice : variant.ListPrice;
-            var unitPrice = promoPrices.TryGetValue(variant.VariantId, out var pp) && pp > 0 ? pp : basePrice;
+            var unitPrice = basePrice;
+            if (promoByVariant.TryGetValue(variant.VariantId, out var pv) && pv.PromotionalPrice > 0)
+            {
+                var withinStockLimit = !pv.StockLimit.HasValue || pv.SoldQty + reqItem.Quantity <= pv.StockLimit.Value;
+                var withinUserLimit = !pv.MaxPerUser.HasValue || reqItem.Quantity <= pv.MaxPerUser.Value;
+                if (withinStockLimit && withinUserLimit)
+                {
+                    unitPrice = pv.PromotionalPrice;
+                    appliedPromoUpdates.Add((pv, reqItem.Quantity));
+                }
+            }
             var lineTotal = unitPrice * reqItem.Quantity;
             subtotal += lineTotal;
 
@@ -219,7 +230,7 @@ public sealed class OrdersService : IOrdersService
         if (!string.IsNullOrWhiteSpace(request.VoucherCode))
         {
             var applied = await _voucherService.ApplyVoucherAsync(
-                new ApplyVoucherRequest(request.VoucherCode.Trim(), subtotal), ct);
+                new ApplyVoucherRequest(request.VoucherCode.Trim(), subtotal, productIds, categoryIds), ct, userId);
             voucherId = applied.VoucherId;
             voucherDiscount = applied.DiscountAmount;
         }
@@ -261,6 +272,10 @@ public sealed class OrdersService : IOrdersService
         await using var tx = isRelational ? await _db.Database.BeginTransactionAsync(ct) : null;
 
         _db.Orders.Add(order);
+        foreach (var (promoVariant, qty) in appliedPromoUpdates)
+        {
+            promoVariant.SoldQty += qty;
+        }
         await _db.SaveChangesAsync(ct);
 
         var reserved = await _stockReservation.ReserveStockForOrderAsync(

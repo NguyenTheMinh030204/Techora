@@ -61,8 +61,10 @@ public sealed class TechoraDbContext(DbContextOptions<TechoraDbContext> options)
 
     // Module Portal
     public DbSet<FaqEntity> Faqs => Set<FaqEntity>();
+    public DbSet<BannerEntity> Banners => Set<BannerEntity>();
     public DbSet<NotificationEntity> Notifications => Set<NotificationEntity>();
     public DbSet<SupportTicketEntity> SupportTickets => Set<SupportTicketEntity>();
+    public DbSet<SupportTicketMessageEntity> SupportTicketMessages => Set<SupportTicketMessageEntity>();
     public DbSet<ChatConversationEntity> ChatConversations => Set<ChatConversationEntity>();
     public DbSet<ChatMessageEntity> ChatMessages => Set<ChatMessageEntity>();
 

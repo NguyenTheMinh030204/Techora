@@ -143,7 +143,7 @@ public sealed class PromotionService : IPromotionService
             .ToDictionaryAsync(v => v.VariantId, ct);
 
         var seenIds = new HashSet<long>();
-        var validated = new List<(ProductVariantEntity Variant, decimal PromoPrice)>(reqVariants.Count);
+        var validated = new List<(ProductVariantEntity Variant, decimal PromoPrice, int? StockLimit, int? MaxPerUser)>(reqVariants.Count);
 
         foreach (var item in reqVariants)
         {
@@ -174,7 +174,16 @@ public sealed class PromotionService : IPromotionService
                     "ERR_PROMO_PRICE_INVALID");
             }
 
-            validated.Add((variant, item.PromoPrice.Value));
+            if (item.StockLimit is <= 0)
+            {
+                throw AppException.BadRequest("Giới hạn suất Flash Sale (stockLimit) phải lớn hơn 0.", "INVALID_REQUEST");
+            }
+            if (item.MaxPerUser is <= 0)
+            {
+                throw AppException.BadRequest("Giới hạn mua mỗi khách hàng (maxPerUser) phải lớn hơn 0.", "INVALID_REQUEST");
+            }
+
+            validated.Add((variant, item.PromoPrice.Value, item.StockLimit, item.MaxPerUser));
         }
 
         var initialStatus = string.IsNullOrWhiteSpace(request.Status)
@@ -205,13 +214,16 @@ public sealed class PromotionService : IPromotionService
         _db.Promotions.Add(promotion);
         await _db.SaveChangesAsync(ct);
 
-        foreach (var (variant, promoPrice) in validated)
+        foreach (var (variant, promoPrice, stockLimit, maxPerUser) in validated)
         {
             _db.PromotionVariants.Add(new PromotionVariantEntity
             {
                 PromotionId = promotion.PromotionId,
                 VariantId = variant.VariantId,
                 PromotionalPrice = promoPrice,
+                StockLimit = stockLimit,
+                SoldQty = 0,
+                MaxPerUser = maxPerUser,
                 CreatedAt = now
             });
         }
@@ -414,7 +426,10 @@ public sealed class PromotionService : IPromotionService
                 listPrice,
                 promoPrice,
                 discountPercent,
-                availMap.GetValueOrDefault(v.VariantId, 0));
+                availMap.GetValueOrDefault(v.VariantId, 0),
+                pv.StockLimit,
+                pv.SoldQty,
+                pv.MaxPerUser);
 
             if (!result.TryGetValue(pv.PromotionId, out var list))
             {

@@ -10,6 +10,7 @@ public static class PortalModuleExtensions
     public static IServiceCollection AddPortalModule(this IServiceCollection services)
     {
         services.AddScoped<IPortalDbContext>(sp => sp.GetRequiredService<TechoraDbContext>());
+        services.AddScoped<IBannerService, BannerService>();
         services.AddScoped<IFaqService, FaqService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ISupportTicketService, SupportTicketService>();

@@ -130,6 +130,9 @@ public sealed class PromotionVariantConfiguration : IEntityTypeConfiguration<Pro
         e.Property(x => x.PromotionId).HasColumnName("promotion_id");
         e.Property(x => x.VariantId).HasColumnName("variant_id");
         e.Property(x => x.PromotionalPrice).HasColumnName("promotional_price").HasPrecision(18, 2);
+        e.Property(x => x.StockLimit).HasColumnName("stock_limit");
+        e.Property(x => x.SoldQty).HasColumnName("sold_qty").HasDefaultValue(0);
+        e.Property(x => x.MaxPerUser).HasColumnName("max_per_user");
         e.Property(x => x.CreatedAt).HasColumnName("created_at");
         e.HasIndex(x => new { x.PromotionId, x.VariantId }).IsUnique().HasDatabaseName("uk_promotion_variants_promo_variant");
         e.HasOne(x => x.Promotion).WithMany(p => p.PromotionVariants).HasForeignKey(x => x.PromotionId).OnDelete(DeleteBehavior.Cascade);
@@ -152,6 +155,9 @@ public sealed class VoucherConfiguration : IEntityTypeConfiguration<VoucherEntit
         e.Property(x => x.MaxDiscountAmount).HasColumnName("max_discount_amount").HasPrecision(18, 2);
         e.Property(x => x.UsageLimit).HasColumnName("usage_limit");
         e.Property(x => x.UsedCount).HasColumnName("used_count").HasDefaultValue(0);
+        e.Property(x => x.PerUserLimit).HasColumnName("per_user_limit");
+        e.Property(x => x.ApplicableCategoryIdsJson).HasColumnName("applicable_category_ids");
+        e.Property(x => x.ApplicableProductIdsJson).HasColumnName("applicable_product_ids");
         e.Property(x => x.StartDate).HasColumnName("start_date");
         e.Property(x => x.EndDate).HasColumnName("end_date");
         e.Property(x => x.IsActive).HasColumnName("is_active").HasDefaultValue(true);
